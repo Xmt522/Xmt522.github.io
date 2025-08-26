@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>M3U8播放器</title>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #000;
+        }
+        
+        #videoContainer {
+            width: 100%;
+            height: 100%;
+            position: relative;
+        }
+        
+        #videoPlayer {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+        
+        .controls {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background-color: rgba(0, 0, 0, 0.7);
+            padding: 10px 20px;
+            border-radius: 30px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            z-index: 10;
+            transition: opacity 0.3s;
+        }
+        
+        .controls:hover {
+            opacity: 1;
+        }
+        
+        button {
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background-color 0.3s;
+        }
+        
+        button:hover {
+            background-color: #45a049;
+        }
+        
+        select {
+            background-color: #333;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        
+        .status {
+            color: white;
+            font-family: Arial, sans-serif;
+            font-size: 14px;
+        }
+        
+        .error-message {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: red;
+            font-family: Arial, sans-serif;
+            font-size: 18px;
+            text-align: center;
+            z-index: 5;
+        }
+    </style>
+</head>
+<body>
+    <div id="videoContainer">
+        <video id="videoPlayer" controls></video>
+        <div class="controls">
+            <button id="playPauseBtn">暂停</button>
+            <div class="status" id="bufferStatus">就绪</div>
+            <label for="speedSelect" style="color: white;">速度:</label>
+            <select id="speedSelect">
+                <option value="0.5">0.5x</option>
+                <option value="0.75">0.75x</option>
+                <option value="1" selected>1.0x</option>
+                <option value="1.25">1.25x</option>
+                <option value="1.5">1.5x</option>
+                <option value="2">2.0x</option>
+                <option value="3">3.0x</option>
+				<option value="4">4.0x</option>
+            </select>
+            <button id="fullscreenBtn">退出全屏</button>
+        </div>
+        <div class="error-message" id="errorMessage" style="display: none;"></div>
+    </div>
+
+    <script>
+        // 从URL参数中获取m3u8地址
+        function getUrlParameter(name) {
+            name = name.replace(/[\[]/, '\\[').replace(/[\]]/, '\\]');
+            const regex = new RegExp('[\\?&]' + name + '=([^&#]*)');
+            const results = regex.exec(location.search);
+            return results === null ? '' : decodeURIComponent(results[1].replace(/\+/g, ' '));
+        }
+
+        // 初始化变量
+        const video = document.getElementById('videoPlayer');
+        const playPauseBtn = document.getElementById('playPauseBtn');
+        const speedSelect = document.getElementById('speedSelect');
+        const fullscreenBtn = document.getElementById('fullscreenBtn');
+        const bufferStatus = document.getElementById('bufferStatus');
+        const errorMessage = document.getElementById('errorMessage');
+        let hls = null;
+        const m3u8Url = getUrlParameter('url');
+
+        // 检查是否提供了URL
+        if (!m3u8Url) {
+            showError('未找到播放地址，请在URL中添加?url=你的m3u8地址参数');
+        } else {
+            initPlayer();
+        }
+
+        // 初始化播放器
+        function initPlayer() {
+            // 销毁可能存在的旧实例
+            if (hls) {
+                hls.destroy();
+            }
+
+            try {
+                // 检查浏览器是否原生支持HLS
+                if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                    console.log('使用原生HLS支持');
+                    video.src = m3u8Url;
+                    video.load();
+                    video.play();
+                } else if (Hls.isSupported()) {
+                    console.log('使用hls.js库');
+                    hls = new Hls({
+                        maxBufferLength: 30,      // 最大缓冲长度(秒)
+                        maxMaxBufferLength: 600,  // 最大最大缓冲长度(秒)
+                        maxBufferHole: 0.5,       // 最大缓冲间隙(秒)
+                        startLevel: -1            // 自动选择起始质量
+                    });
+
+                    hls.loadSource(m3u8Url);
+                    hls.attachMedia(video);
+
+                    hls.on(Hls.Events.MANIFEST_PARSED, function() {
+                        console.log('视频解析完成，开始播放');
+                        video.play();
+                    });
+
+                    hls.on(Hls.Events.ERROR, function(event, data) {
+                        console.error('HLS错误:', data);
+                        let errorMsg = '';
+                        
+                        switch(data.type) {
+                            case Hls.ErrorTypes.NETWORK_ERROR:
+                                errorMsg = '网络错误: 无法加载视频资源';
+                                hls.startLoad(); // 尝试重新加载
+                                break;
+                            case Hls.ErrorTypes.MEDIA_ERROR:
+                                hls.recoverMediaError(); // 尝试恢复媒体错误
+                                break;
+                            default:
+                                errorMsg = '播放错误: 未知错误';
+                                break;
+                        }
+                        
+                        showError(errorMsg);
+                    });
+
+                    hls.on(Hls.Events.BUFFER_LEVEL_STATE_CHANGED, function(event, data) {
+                        if (data.mediaType === 'video') {
+                            const bufferedPercent = Math.round((data.level / data.maxLevel) * 100);
+                            updateBufferStatus(bufferedPercent);
+                        }
+                    });
+                } else {
+                    showError('您的浏览器不支持HLS播放格式');
+                }
+            } catch (e) {
+                showError('初始化播放器失败: ' + e.message);
+            }
+        }
+
+        // 播放/暂停切换
+        playPauseBtn.addEventListener('click', function() {
+            if (video.paused) {
+                video.play().catch(error => {
+                    showError('播放失败: ' + error.message);
+                });
+                playPauseBtn.textContent = '暂停';
+            } else {
+                video.pause();
+                playPauseBtn.textContent = '播放';
+            }
+        });
+
+        // 播放速度调整
+        speedSelect.addEventListener('change', function() {
+            const speed = parseFloat(this.value);
+            video.playbackRate = speed;
+        });
+
+        // 全屏切换
+        fullscreenBtn.addEventListener('click', toggleFullscreen);
+
+        // 监听视频播放状态
+        video.addEventListener('play', function() {
+            playPauseBtn.textContent = '暂停';
+        });
+
+        video.addEventListener('pause', function() {
+            playPauseBtn.textContent = '播放';
+        });
+
+        // 监听缓冲状态
+        video.addEventListener('progress', function() {
+            if (video.buffered.length > 0 && video.duration > 0) {
+                const bufferedEnd = video.buffered.end(video.buffered.length - 1);
+                const duration = video.duration;
+                const bufferedPercent = Math.round((bufferedEnd / duration) * 100);
+                updateBufferStatus(bufferedPercent);
+            }
+        });
+
+        // 更新缓冲状态显示
+        function updateBufferStatus(percent) {
+            if (percent < 100) {
+                bufferStatus.textContent = `缓冲中: ${percent}%`;
+            } else {
+                bufferStatus.textContent = '缓冲完成';
+            }
+        }
+
+        // 显示错误信息
+        function showError(message) {
+            errorMessage.textContent = message;
+            errorMessage.style.display = 'block';
+            console.error(message);
+        }
+
+        // 隐藏错误信息
+        function hideError() {
+            errorMessage.style.display = 'none';
+        }
+
+        // 全屏切换函数
+        function toggleFullscreen() {
+            const container = document.getElementById('videoContainer');
+            
+            if (!document.fullscreenElement) {
+                if (container.requestFullscreen) {
+                    container.requestFullscreen();
+                } else if (container.webkitRequestFullscreen) { /* Safari */
+                    container.webkitRequestFullscreen();
+                } else if (container.msRequestFullscreen) { /* IE11 */
+                    container.msRequestFullscreen();
+                }
+                fullscreenBtn.textContent = '退出全屏';
+            } else {
+                if (document.exitFullscreen) {
+                    document.exitFullscreen();
+                } else if (document.webkitExitFullscreen) { /* Safari */
+                    document.webkitExitFullscreen();
+                } else if (document.msExitFullscreen) { /* IE11 */
+                    document.msExitFullscreen();
+                }
+                fullscreenBtn.textContent = '进入全屏';
+            }
+        }
+
+        // 默认进入全屏
+        window.addEventListener('load', function() {
+            setTimeout(toggleFullscreen, 1000); // 延迟1秒执行，确保播放器已初始化
+        });
+
+        // 监听全屏状态变化
+        document.addEventListener('fullscreenchange', updateFullscreenButton);
+        document.addEventListener('webkitfullscreenchange', updateFullscreenButton);
+        document.addEventListener('msfullscreenchange', updateFullscreenButton);
+
+        function updateFullscreenButton() {
+            if (document.fullscreenElement) {
+                fullscreenBtn.textContent = '退出全屏';
+            } else {
+                fullscreenBtn.textContent = '进入全屏';
+            }
+        }
+    </script>
+</body>
+</html>
+    
